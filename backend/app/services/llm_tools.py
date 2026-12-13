@@ -185,6 +185,30 @@ def _chat(system: str, user: str, model: str | None = None, temperature: float =
         return get_mock_response([{"role": "system", "content": system}, {"role": "user", "content": user}], mode="resume")
 
 
+def _chat_with_status(
+    system: str,
+    user: str,
+    model: str | None = None,
+    temperature: float = 0.6,
+) -> tuple[str, bool, str | None]:
+    try:
+        client = _get_client()
+        if client is None:
+            return "", False, "OpenAI is not configured."
+
+        response = client.chat.completions.create(
+            model=model or settings.llm_model,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            temperature=temperature,
+        )
+        content = response.choices[0].message.content or ""
+        if not content.strip():
+            return "", False, "OpenAI returned an empty response."
+        return content, True, None
+    except Exception as exc:
+        return "", False, _openai_error_message(exc) or "OpenAI is unavailable."
+
+
 def _safe_chat(system: str, user: str, model: str | None = None, temperature: float = 0.6, fallback: str = "") -> str:
     try:
         return _chat(system, user, model=model, temperature=temperature)
@@ -557,6 +581,17 @@ def generate_tailored_resume(prompt: str) -> str:
 - Highlighting quantifiable achievements"""
     
     return _chat(system, prompt, temperature=0.5)
+
+
+def generate_tailored_resume_with_status(prompt: str) -> tuple[str, bool, str | None]:
+    """Return a provider-generated tailored resume and whether OpenAI produced it."""
+    system = """You are an expert at tailoring resumes for specific job postings. Focus on:
+- Matching keywords from the job description
+- Emphasizing relevant experience and skills
+- Reordering content by relevance and impact
+- Maintaining ATS-friendly formatting
+- Never inventing experience, skills, credentials, or metrics"""
+    return _chat_with_status(system, prompt, temperature=0.5)
 
 
 def generate_optimized_resume(prompt: str) -> str:

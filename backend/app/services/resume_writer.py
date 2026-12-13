@@ -2,8 +2,11 @@
 AI-Powered Resume Writer with ATS Optimization
 Generates, rewrites, and tailors resume content for maximum ATS score
 """
+import re
+
 from app.services import llm_tools
 from app.services.ats_checker import ATSChecker
+from app.services.resume_intelligence import build_job_profile, extract_resume_profile
 
 
 class ResimeWriter:
@@ -119,7 +122,11 @@ Job Description:
 
 Return the tailored resume with improvements highlighted.
 """
-        tailored = llm_tools.generate_tailored_resume(prompt)
+        tailored, used_openai, provider_message = llm_tools.generate_tailored_resume_with_status(prompt)
+        generation_mode = "openai" if used_openai else "local"
+        if not used_openai:
+            tailored = self._tailor_locally(resume_text, job_description)
+
         ats_check = self.ats_checker.check_resume(tailored, job_description)
 
         return {
@@ -127,7 +134,52 @@ Return the tailored resume with improvements highlighted.
             "ats_score": ats_check["ats_score"],
             "keyword_optimization": ats_check["details"].get("keywords", {}),
             "recommendations": ats_check["recommendations"],
+            "generation_mode": generation_mode,
+            "generation_note": (
+                None
+                if used_openai
+                else f"{provider_message or 'AI provider unavailable'} Local tailoring only surfaces skills already present in your resume."
+            ),
         }
+
+    def _tailor_locally(self, resume_text: str, job_description: str) -> str:
+        """Create a fact-preserving draft when an external AI provider is unavailable."""
+        original = (resume_text or "").strip()
+        if not original:
+            return ""
+
+        resume_profile = extract_resume_profile(original)
+        job_profile = build_job_profile(job_description or "")
+        job_keywords = {
+            str(keyword).strip().casefold()
+            for keyword in job_profile.get("keywords", [])
+            if str(keyword).strip()
+        }
+        resume_skills = resume_profile.get("skills", [])
+        matched_skills = []
+        for skill in resume_skills:
+            normalized = str(skill).strip()
+            if normalized and normalized.casefold() in job_keywords:
+                match = re.search(re.escape(normalized), original, re.IGNORECASE)
+                matched_skills.append(match.group(0) if match else normalized)
+
+        if not matched_skills or re.search(r"^\s*RELEVANT SKILLS\s*$", original, re.IGNORECASE | re.MULTILINE):
+            return original
+
+        lines = original.splitlines()
+        section_heading = re.compile(
+            r"^\s*(?:professional\s+)?(?:summary|profile|experience|work\s+history|"
+            r"employment|education|skills|projects|certifications?)\s*:?\s*$",
+            re.IGNORECASE,
+        )
+        insert_at = next((index for index, line in enumerate(lines) if section_heading.match(line)), 1)
+        relevant_skills = [
+            "RELEVANT SKILLS",
+            ", ".join(dict.fromkeys(matched_skills)),
+            "",
+        ]
+        tailored_lines = lines[:insert_at] + relevant_skills + lines[insert_at:]
+        return "\n".join(tailored_lines).strip()
 
     def optimize_for_ats_system(
         self,

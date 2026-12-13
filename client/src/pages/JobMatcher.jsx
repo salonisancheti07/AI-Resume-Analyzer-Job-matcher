@@ -112,6 +112,39 @@ const trackToBackendRole = (track = "") => {
   return mapping[track] || "";
 };
 
+const buildFallbackSearchLinks = (response, filters) => {
+  const profile = response?.candidate_profile || {};
+  const role =
+    filters.targetRole.trim() ||
+    trackToBackendRole(filters.track) ||
+    response?.inferred_role ||
+    profile.preferred_domains?.[0] ||
+    profile.job_titles?.[0] ||
+    "software engineer";
+  const skills = (profile.skills || profile.technical_stack || []).slice(0, 3);
+  const query = encodeURIComponent([role, ...skills].filter(Boolean).join(" "));
+  const location = encodeURIComponent(filters.location || profile.location || "India");
+  const internshalaRole = encodeURIComponent(role.toLowerCase().replace(/\s+/g, "-"));
+
+  return [
+    {
+      platform: "LinkedIn",
+      label: `Search ${role} jobs on LinkedIn`,
+      url: `https://www.linkedin.com/jobs/search/?keywords=${query}&location=${location}`,
+    },
+    {
+      platform: "Indeed India",
+      label: `Search ${role} jobs on Indeed India`,
+      url: `https://in.indeed.com/jobs?q=${query}&l=${location}`,
+    },
+    {
+      platform: "Internshala",
+      label: `Search ${role} opportunities on Internshala`,
+      url: `https://internshala.com/internships/keywords-${internshalaRole}/`,
+    },
+  ];
+};
+
 const getValueTier = (salaryMin = 0) =>
   salaryMin >= 20 ? "Premium Package" :
   salaryMin >= 15 ? "High Value" :
@@ -152,6 +185,7 @@ const mapBackendJobToCard = (job, index = 0) => {
     relevantProjects: Array.isArray(job.relevant_projects) ? job.relevant_projects : [],
     matchBreakdown: job.match_breakdown || job.matchBreakdown || {},
     source: job.source || "Recommended",
+    sourceUrl: job.source_url || job.sourceUrl || job.apply_url || "",
     finalScore: recommendationScore,
   };
 };
@@ -230,15 +264,13 @@ export default function JobMatcher() {
 
   const companyOptions = useMemo(() => [...new Set(allJobs.map((job) => job.company).filter(Boolean))].sort(), [allJobs]);
   const platformOptions = useMemo(() => [...new Set(allJobs.map((job) => job.source || job.platform).filter(Boolean))].sort(), [allJobs]);
-  const skillOptions = useMemo(() => [...new Set(allJobs.flatMap((job) => job.skills || []).filter(Boolean))].sort(), [allJobs]);
-
   const visibleJobs = useMemo(() => {
     const searchTerm = skillFilter.trim().toLowerCase();
     const filtered = allJobs.filter((job) => {
-      const titleText = `${job.title || ""} ${job.company || ""} ${job.description || ""}`.toLowerCase();
+      const titleText = `${job.title || ""} ${job.company || ""} ${job.description || ""} ${job.location || ""}`.toLowerCase();
       if (filters.track !== "All roles" && job.track !== filters.track) return false;
       if (filters.workMode !== "Any" && job.workMode !== filters.workMode) return false;
-      if (job.salaryMin < Number(filters.minSalary || 0)) return false;
+      if (job.salaryMin && job.salaryMin < Number(filters.minSalary || 0)) return false;
       if (filters.location && !titleText.includes(filters.location.toLowerCase())) return false;
       if (filters.targetRole && !titleText.includes(filters.targetRole.toLowerCase())) return false;
       if (filters.experienceLevel !== "Any" && !`${job.experienceRequired || ""}`.toLowerCase().includes(filters.experienceLevel.toLowerCase())) return false;
@@ -335,10 +367,9 @@ export default function JobMatcher() {
       const response = await api.matchJobs(form);
       const backendJobs = Array.isArray(response?.results) ? response.results : [];
       let sourceJobs = backendJobs.map((job, idx) => mapBackendJobToCard(job, idx));
-
-      if (!sourceJobs.length) {
-        setNotice(response?.provider_status || "No relevant jobs found");
-      }
+      const searchLinks = Array.isArray(response?.search_links) && response.search_links.length
+        ? response.search_links
+        : buildFallbackSearchLinks(response, filters);
 
       const filteredJobs = sourceJobs
         .filter((job) => (filters.track === "All roles" ? true : job.track === filters.track))
@@ -361,7 +392,9 @@ export default function JobMatcher() {
         jobs: displayJobs,
         allJobs: displayJobs,
         candidateProfile: response?.candidate_profile || null,
-        searchLinks: Array.isArray(response?.search_links) ? response.search_links : [],
+        searchLinks,
+        providerStatus: response?.provider_status || "",
+        inferredRole: response?.inferred_role || "",
         summary: displayJobs.length
           ? `${displayJobs[0].title} at ${displayJobs[0].company} is the strongest match for your uploaded resume right now.${response?.inferred_role ? ` Inferred profile: ${response.inferred_role}.` : ""}`
           : "No relevant jobs found",
@@ -783,18 +816,14 @@ export default function JobMatcher() {
             </div>
           )}
 
-          {!visibleJobs.length && (
-            <div className="empty-state p-8 text-center">
-              <h3 className="text-lg font-semibold text-slate-900">No relevant jobs found</h3>
-              <p className="mt-2 text-slate-600">Adjust the filters or broaden the search to see more opportunities tailored to your resume.</p>
-            </div>
-          )}
           {matches.searchLinks?.length > 0 && (
             <div className="card-elevated p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-lg font-semibold text-slate-900">More matching job links</h3>
-                  <p className="mt-1 text-sm text-slate-600">Open the same resume-based search on major job platforms.</p>
+                  <h3 className="text-lg font-semibold text-slate-900">Search current openings on job boards</h3>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Searches use {filters.targetRole || matches.inferredRole || "your resume's inferred role"} and your preferred location.
+                  </p>
                 </div>
                 <span className="pill-secondary">{matches.searchLinks.length} platforms</span>
               </div>
@@ -812,6 +841,14 @@ export default function JobMatcher() {
                   </a>
                 ))}
               </div>
+            </div>
+          )}
+          {!visibleJobs.length && (
+            <div className="empty-state p-8 text-center">
+              <h3 className="text-lg font-semibold text-slate-900">No matching listings in the app results</h3>
+              <p className="mt-2 text-slate-600">
+                {matches.providerStatus || "Use the resume-based searches above for current listings. Each job board controls its own results and availability."}
+              </p>
             </div>
           )}
           {bestMatch && (
@@ -889,7 +926,14 @@ export default function JobMatcher() {
                             <div className={`rounded-full px-2.5 py-1 text-xs font-medium ${getWorkModeTone(job.workMode)}`}>🏡 {job.workMode}</div>
                             <div>💰 {job.salary}</div>
                             <div>🧭 Exp: {job.experienceRequired}</div>
-                            <div>🔗 via {job.source}</div>
+                            <div>
+                              🔗 via{" "}
+                              {job.sourceUrl ? (
+                                <a href={job.sourceUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-teal-700 underline">
+                                  {job.source}
+                                </a>
+                              ) : job.source}
+                            </div>
                             <div>🗓 Posted: {job.posted}</div>
                           </div>
                           <p className="text-slate-700">{job.description}</p>
@@ -954,7 +998,12 @@ export default function JobMatcher() {
                           <div><strong>Relevant projects:</strong> {job.relevantProjects.length ? job.relevantProjects.join(", ") : "Not detected"}</div>
                           <div><strong>Career growth:</strong> {job.careerGrowthPotential}</div>
                         </div>
-                        <div className="mt-2 text-xs text-slate-500">Apply link: {job.applyLink}</div>
+                        <div className="mt-2 text-xs text-slate-500">
+                          Job listing:{" "}
+                          <a href={job.applyLink} target="_blank" rel="noopener noreferrer" className="break-all text-teal-700 underline">
+                            View {job.source} listing and application details
+                          </a>
+                        </div>
                       </div>
 
                       <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">

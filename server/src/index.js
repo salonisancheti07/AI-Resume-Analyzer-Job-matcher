@@ -84,10 +84,9 @@ import { configurePassport } from "./auth/passport.js";
 import { createRequireAuth } from "./middleware/auth.js";
 import { createAuthRouter } from "./routes/auth.js";
 
-dotenv.config();
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
 const CLIENT_BUILD_PATH = path.resolve(__dirname, "../client/dist");
 
 const app = express();
@@ -101,7 +100,7 @@ const JWT_SECRET = process.env.JWT_SECRET || "change-me-jwt-secret";
 const SESSION_SECRET = process.env.SESSION_SECRET || "change-me-session-secret";
 const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:5173";
 
-const openai = process.env.OPENAI_API_KEY
+let openai = process.env.OPENAI_API_KEY
   ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
   : null;
 
@@ -274,6 +273,16 @@ const CANON = [
   "pytorch",
   "tensorflow",
   "fastapi",
+  "testing",
+  "selenium",
+  "playwright",
+  "cypress",
+  "postman",
+  "jira",
+  "api testing",
+  "manual testing",
+  "test automation",
+  "regression testing",
 ];
 
 const SAMPLE_JOBS = [
@@ -468,6 +477,9 @@ const UNSTOP_SEED = [
 const ALL_SEED_JOBS = [...SAMPLE_JOBS, ...INDEED_SEED, ...INTERNSHALA_SEED, ...UNSTOP_SEED, ...EXTRA_JOBS];
 
 async function embedText(text) {
+  if (!openai) {
+    throw new Error("OpenAI embeddings are not configured");
+  }
   const res = await openai.embeddings.create({
     model: EMBED_MODEL,
     input: text.slice(0, 6000),
@@ -1704,6 +1716,12 @@ const ROLE_SIGNAL_PROFILES = [
     skills: ["node", "express", "fastapi", "sql", "mongodb", "docker", "rest apis", "testing"],
   },
   {
+    role: "QA Engineer",
+    aliases: ["qa engineer", "quality assurance engineer", "software tester", "test engineer", "sdet", "automation tester"],
+    signals: ["quality assurance", "software testing", "test automation", "test cases", "selenium", "playwright", "cypress", "api testing", "regression testing"],
+    skills: ["testing", "selenium", "playwright", "cypress", "postman", "pytest", "jest", "jira"],
+  },
+  {
     role: "Full Stack Engineer",
     aliases: ["full stack engineer", "full stack developer", "software engineer", "product engineer"],
     signals: ["full stack", "end-to-end", "frontend", "backend", "web app", "react", "node", "product"],
@@ -1737,7 +1755,8 @@ function normalizeRoleLabel(role = "") {
   if (/(data analyst|business analyst|analytics engineer|bi analyst|tableau|power bi|looker)/i.test(lower)) return "Data Analyst";
   if (/(devops|sre|site reliability|terraform|kubernetes|platform engineer)/i.test(lower)) return "DevOps Engineer";
   if (/(frontend|ui engineer|frontend developer|react developer|next\.js)/i.test(lower)) return "Frontend Engineer";
-  if (/(full stack|fullstack|product engineer)/i.test(lower)) return "Full Stack Engineer";
+  if (/(full[- ]?stack|product engineer)/i.test(lower)) return "Full Stack Engineer";
+  if (/(quality assurance|\bqa\b|software tester|test engineer|sdet|automation tester)/i.test(lower)) return "QA Engineer";
   if (/(product analyst|product manager|growth analyst|product ops)/i.test(lower)) return "Product Analyst";
   if (/(backend|software engineer|sde|api engineer|node|express|java|fastapi|microservice)/i.test(lower)) return "Backend Engineer";
   return role || "Backend Engineer";
@@ -2459,30 +2478,41 @@ const INDIA_JOB_LOCATIONS = [
 ];
 
 const FOREIGN_JOB_LOCATIONS = [
-  "brazil", "latin america", "latam", "europe", "united states", "usa", "us-only",
-  "canada", "united kingdom", " uk", "germany", "france", "spain", "portugal",
+  "brazil", "latin america", "latam", "europe", "united states", "usa", "us-only", "us only", "u.s. only", "usa only",
+  "canada", "united kingdom", "uk only", "u.k. only", " uk", "germany", "france", "spain", "portugal",
   "mexico", "argentina", "colombia",
 ];
 
-function isIndiaRelevantJob(job = {}, preferredLocation = "") {
-  const text = `${job.location || ""} ${job.description || ""} ${preferredLocation || ""}`.toLowerCase();
-  if (FOREIGN_JOB_LOCATIONS.some((location) => text.includes(location))) return false;
-  if (INDIA_JOB_LOCATIONS.some((location) => text.includes(location))) return true;
+function isIndiaRelevantJob(job = {}) {
+  const location = String(job.location || "").toLowerCase();
+  const description = String(job.description || "").toLowerCase();
+  if (
+    INDIA_JOB_LOCATIONS.some((item) => location.includes(item)) ||
+    /\b(apac|worldwide|anywhere|global|all locations)\b/i.test(location)
+  ) return true;
+  if (FOREIGN_JOB_LOCATIONS.some((item) => location.includes(item))) return false;
+  if (
+    /\b(worldwide|anywhere|global|all locations|open to candidates in india|india-based candidates)\b/i.test(description)
+  ) return true;
+  if (
+    /\b(only|must be based|restricted to|eligible in|available in)\b[^.\n]{0,80}\b(brazil|europe|united states|usa|canada|united kingdom|germany|france|spain|portugal|mexico|argentina|colombia)\b/i.test(description)
+  ) return false;
   return false;
 }
 
 function isFresherFriendlyJob(job = {}, resumeProfile = {}) {
   const years = Number(resumeProfile.experienceYears || 0);
-  if (years >= 2) return true;
-  const text = `${job.title || ""} ${job.role || ""} ${job.description || ""}`.toLowerCase();
-  if (/(senior|lead|principal|architect|manager|5\+?\s*years|6\+?\s*years|7\+?\s*years)/i.test(text)) return false;
+  if (!years) return true;
+  const roleText = `${job.title || ""} ${job.role || ""}`.toLowerCase();
+  const text = `${roleText} ${job.description || ""}`;
+  if (/(senior|lead|principal|staff|architect|manager|director)/i.test(roleText) && years < 5) return false;
   const required = text.match(/(\d+)\+?\s*(?:years|yrs)/i);
-  if (required && Number(required[1]) > 2) return false;
+  if (required && Number(required[1]) > years + 1) return false;
   return true;
 }
 
 function calculateLocationMatch(job = {}, preferredLocation = "") {
-  if (!isIndiaRelevantJob(job, preferredLocation)) return 0;
+  if (!isIndiaRelevantJob(job)) return 0;
   const location = String(job.location || "").toLowerCase();
   const preferred = String(preferredLocation || "").toLowerCase();
   if (preferred && preferred !== "any" && location.includes(preferred)) return 1;
@@ -2577,41 +2607,55 @@ function buildJobSearchQueries(resumeProfile = {}, { preferredLocation = "", exp
 
 function normalizeExternalJob(raw = {}, provider = "External") {
   const source = raw.source || provider;
-  const title = raw.title || raw.job_title || raw.position || raw.name || "";
-  const company = raw.company || raw.company_name || raw.employer_name || raw.organization || "";
-  const location = raw.location || raw.candidate_required_location || raw.job_city || raw.job_country || raw.job_location || "";
-  const description = raw.description || raw.job_description || raw.snippet || raw.contents || "";
-  const applyUrl = raw.apply_url || raw.url || raw.job_apply_link || raw.redirect_url || raw.job_url || "";
-  const postedAt = raw.posted_at || raw.publication_date || raw.job_posted_at_datetime_utc || raw.created_at || "";
+  const title = raw.title || raw.job_title || raw.jobTitle || raw.position || raw.name || "";
+  const company = raw.company || raw.company_name || raw.companyName || raw.employer_name || raw.organization || "";
+  const rawLocation = raw.location || raw.candidate_required_location || raw.job_city || raw.job_country || raw.job_location || raw.jobGeo || raw.locationRestrictions;
+  const location = Array.isArray(rawLocation) ? rawLocation.join(", ") : rawLocation || "";
+  const description = raw.description || raw.job_description || raw.jobDescription || raw.jobExcerpt || raw.excerpt || raw.snippet || raw.contents || "";
+  const applyUrl = raw.apply_url || raw.applicationLink || raw.job_apply_link || raw.redirect_url || raw.job_url || raw.url || "";
+  const sourceUrl = raw.source_url || raw.sourceUrl || raw.guid || raw.url || raw.apply_url || applyUrl;
+  const postedAt = raw.posted_at || raw.publication_date || raw.job_posted_at_datetime_utc || raw.created_at || raw.pubDate || raw.date || "";
   const tags = Array.isArray(raw.tags)
     ? raw.tags
     : Array.isArray(raw.job_required_skills)
       ? raw.job_required_skills
+      : Array.isArray(raw.jobIndustry)
+        ? raw.jobIndustry
+        : Array.isArray(raw.categories)
+          ? raw.categories
       : raw.category?.tag
         ? [raw.category.tag]
         : [];
+  const minSalary = raw.salary_min || raw.job_min_salary || raw.salaryMin;
+  const maxSalary = raw.salary_max || raw.job_max_salary || raw.salaryMax;
   const salary =
     raw.salary ||
     raw.salary_label ||
     raw.job_salary ||
     raw.salary_is_predicted ||
-    [raw.salary_min || raw.job_min_salary, raw.salary_max || raw.job_max_salary].filter(Boolean).join(" - ") ||
+    [minSalary, maxSalary].filter(Boolean).join(" - ") ||
     "Not disclosed";
+  const parsedPostedAt = postedAt
+    ? new Date(typeof postedAt === "number" && postedAt < 1e12 ? postedAt * 1000 : postedAt)
+    : new Date();
 
   return normalizeSeedJob({
     _id: raw.id || raw.job_id || raw.slug || `${source}-${title}-${company}`.replace(/\s+/g, "-").toLowerCase(),
     title,
     company,
-    location: location || "Remote / Flexible",
+    location: location || (source === "Himalayas" ? "Remote / Worldwide" : "Remote / Flexible"),
     salary,
     role: title,
     source,
     applyUrl,
-    postedAt: postedAt ? new Date(postedAt) : new Date(),
+    sourceUrl,
+    postedAt: Number.isNaN(parsedPostedAt.getTime()) ? new Date() : parsedPostedAt,
     tags,
     description,
   });
 }
+
+const publicJobFeedCache = new Map();
 
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8500) {
   const controller = new AbortController();
@@ -2625,15 +2669,60 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8500) {
   }
 }
 
+async function fetchCachedJson(url, ttlMs = 10 * 60 * 1000) {
+  const now = Date.now();
+  const cached = publicJobFeedCache.get(url);
+  if (cached?.expiresAt > now) return cached.value;
+  if (cached?.promise) return cached.promise;
+
+  const promise = fetchJsonWithTimeout(url)
+    .then((value) => {
+      publicJobFeedCache.set(url, { value, expiresAt: Date.now() + ttlMs });
+      return value;
+    })
+    .catch((error) => {
+      publicJobFeedCache.delete(url);
+      throw error;
+    });
+  publicJobFeedCache.set(url, { promise });
+  return promise;
+}
+
 async function fetchRemotiveJobs(searchQueries = [], limit = 12) {
   const jobs = [];
   for (const { query } of searchQueries.slice(0, 3)) {
     const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(query)}&limit=${limit}`;
-    const payload = await fetchJsonWithTimeout(url);
+    const payload = await fetchCachedJson(url);
     jobs.push(...(payload.jobs || []).map((job) => normalizeExternalJob(job, "Remotive")));
-    if (jobs.length >= limit) break;
+    if (jobs.length >= Math.min(limit, 12)) break;
   }
   return jobs.slice(0, limit);
+}
+
+async function fetchJobicyJobs(resumeProfile = {}, options = {}) {
+  const role = options.explicitRole || resumeProfile.inferredRole || "software developer";
+  const tags = [role, ...(resumeProfile.resumeSkills || []).slice(0, 5)]
+    .map((tag) => String(tag || "").trim())
+    .filter((tag) => tag.length >= 2);
+  const params = new URLSearchParams({
+    count: "100",
+    geo: "india",
+    tag: Array.from(new Set(tags)).join(","),
+  });
+  const payload = await fetchCachedJson(`https://jobicy.com/api/jobs?${params.toString()}`);
+  return (payload.jobs || []).map((job) => normalizeExternalJob(job, "Jobicy"));
+}
+
+async function fetchHimalayasJobs() {
+  const payload = await fetchCachedJson("https://himalayas.app/jobs/api?limit=20");
+  return (payload.jobs || []).map((job) => normalizeExternalJob(job, "Himalayas"));
+}
+
+async function fetchRemoteOkJobs() {
+  const payload = await fetchCachedJson("https://remoteok.com/api");
+  return (Array.isArray(payload) ? payload : [])
+    .filter((job) => job.position)
+    .map((job) => normalizeExternalJob(job, "Remote OK"));
 }
 
 async function fetchAdzunaJobs(searchQueries = [], limit = 12) {
@@ -2699,17 +2788,26 @@ async function fetchJSearchJobs(searchQueries = [], limit = 12) {
 async function searchLiveJobsForProfile(resumeProfile = {}, options = {}) {
   const queries = buildJobSearchQueries(resumeProfile, options);
   const limit = Number(options.limit || 30);
-  const providerJobs = await Promise.allSettled([
-    fetchAdzunaJobs(queries, Math.min(limit, 30)),
-    fetchJSearchJobs(queries, Math.min(limit, 30)),
-  ]);
+  const providers = [
+    { source: "Jobicy", fetch: () => fetchJobicyJobs(resumeProfile, options) },
+    { source: "Himalayas", fetch: () => fetchHimalayasJobs() },
+    { source: "Remote OK", fetch: () => fetchRemoteOkJobs() },
+    { source: "Remotive", fetch: () => fetchRemotiveJobs(queries, Math.min(limit, 12)) },
+  ];
+  if (process.env.ADZUNA_APP_ID && process.env.ADZUNA_APP_KEY) {
+    providers.push({ source: "Adzuna", fetch: () => fetchAdzunaJobs(queries, Math.min(limit, 30)) });
+  }
+  if (process.env.RAPIDAPI_KEY || process.env.JSEARCH_API_KEY) {
+    providers.push({ source: "JSearch", fetch: () => fetchJSearchJobs(queries, Math.min(limit, 30)) });
+  }
 
-  const jobs = providerJobs
+  const providerResults = await Promise.allSettled(providers.map((provider) => provider.fetch()));
+  const fetchedJobs = providerResults
     .flatMap((result) => (result.status === "fulfilled" ? result.value : []))
     .filter((job) => job.title && (job.applyUrl || job.source));
 
-  return jobs
-    .filter((job) => isIndiaRelevantJob(job, options.preferredLocation))
+  const eligibleJobs = fetchedJobs
+    .filter((job) => isIndiaRelevantJob(job))
     .filter((job) => isFresherFriendlyJob(job, resumeProfile))
     .filter(
       (job, index, array) =>
@@ -2719,6 +2817,19 @@ async function searchLiveJobsForProfile(resumeProfile = {}, options = {}) {
       ) === index
     )
     .slice(0, limit * 3);
+
+  return {
+    jobs: eligibleJobs,
+    providerStatuses: providers.map((provider, index) => {
+      const result = providerResults[index];
+      return {
+        source: provider.source,
+        status: result.status === "fulfilled" ? "available" : "unavailable",
+        listings_found: result.status === "fulfilled" ? result.value.length : 0,
+        eligible_listings: eligibleJobs.filter((job) => job.source === provider.source).length,
+      };
+    }),
+  };
 }
 
 function parseSalaryFloor(salary = "") {
@@ -3571,8 +3682,11 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
     const requestedLimit = Math.max(10, Math.min(Number(req.body.k || req.body.limit || 30), 50));
     const platformSearchLinks = buildPlatformSearches(inferredRole, preferredLocation, resumeSkills);
     let liveJobs = [];
+    let providerStatuses = [];
     try {
-      liveJobs = await searchLiveJobsForProfile(resumeProfile, { preferredLocation, explicitRole, limit: requestedLimit });
+      const liveJobSearch = await searchLiveJobsForProfile(resumeProfile, { preferredLocation, explicitRole, limit: requestedLimit });
+      liveJobs = liveJobSearch.jobs;
+      providerStatuses = liveJobSearch.providerStatuses;
     } catch (error) {
       console.warn("Live job search failed; continuing with configured/stored jobs only.", error.message);
       liveJobs = [];
@@ -3587,6 +3701,14 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
             `${job.title}-${job.company}-${job.source}`
         ) === index
     );
+    const getProviderStatus = (matchedCount) => {
+      if (matchedCount) return "Live listings from public job feeds, ranked against the uploaded resume.";
+      if (jobs.length) return "Listings were found, but none passed the resume relevance filters.";
+      if (providerStatuses.some((provider) => provider.status === "available")) {
+        return "Free job feeds were reached, but returned no current India-eligible listings for this role.";
+      }
+      return "Live job feeds are temporarily unavailable. Try again later or use the job-board searches below.";
+    };
 
     if (!jobs.length) {
       return res.json({
@@ -3605,7 +3727,8 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
           location_preferences: resumeProfile.locationPreferences,
           years_of_experience: resumeProfile.experienceYears,
         },
-        provider_status: "No relevant jobs found",
+        provider_status: getProviderStatus(0),
+        provider_statuses: providerStatuses,
         results: [],
       });
     }
@@ -3639,6 +3762,7 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
         title: job.title,
         company: job.company,
         source: job.source || "Live job provider",
+        source_url: job.sourceUrl || job.applyUrl || "",
         apply_url: job.applyUrl || buildApplyUrl(job),
         score: Number((score || 0).toFixed(3)),
         match_percentage: Math.round((finalScore || score || 0) * 100),
@@ -3676,9 +3800,19 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
     };
 
     const keywordFallback = () => {
-      const ranked = rankByKeywords(resumeSkills, jobs, text, explicitRole)
+      const strictMatches = rankByKeywords(resumeSkills, jobs, text, explicitRole)
         .map((item) => scoreJobForResume(item.job, resumeProfile, { preferredLocation, minSalary, experienceLevel, industry }))
         .sort((a, b) => (b.finalScore ?? b.score) - (a.finalScore ?? a.score));
+      const ranked = strictMatches.length
+        ? strictMatches
+        : jobs
+            .map((job) => scoreJobForResume(job, resumeProfile, { preferredLocation, minSalary, experienceLevel, industry }))
+            .filter((item) => item.rolePriority >= 0.6 && (item.matchedSkills.length > 0 || item.rolePriority >= 1))
+            .map((item) => ({
+              ...item,
+              finalScore: item.finalScore || item.score,
+            }))
+            .sort((a, b) => (b.finalScore ?? b.score) - (a.finalScore ?? a.score));
       const selected = selectDiverseTopResults(ranked, requestedLimit);
       return res.json({
         inferred_role: inferredRole,
@@ -3696,7 +3830,8 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
           location_preferences: resumeProfile.locationPreferences,
           years_of_experience: resumeProfile.experienceYears,
         },
-        provider_status: selected.length ? "Live India job results ranked against the uploaded resume." : "No relevant jobs found",
+        provider_status: getProviderStatus(selected.length),
+        provider_statuses: providerStatuses,
         results: selected.map((r) => enrich(r)),
       });
     };
@@ -3746,7 +3881,8 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
             location_preferences: resumeProfile.locationPreferences,
             years_of_experience: resumeProfile.experienceYears,
           },
-          provider_status: "No relevant jobs found",
+          provider_status: getProviderStatus(0),
+          provider_statuses: providerStatuses,
           results: [],
         });
       }
@@ -3767,11 +3903,20 @@ app.post("/api/match", upload.single("file"), async (req, res) => {
           location_preferences: resumeProfile.locationPreferences,
           years_of_experience: resumeProfile.experienceYears,
         },
-        provider_status: "Live India job results ranked against the uploaded resume.",
+        provider_status: getProviderStatus(results.length),
+        provider_statuses: providerStatuses,
         results,
       });
     } catch (err) {
-      console.error("Match embedding failed, using strict keyword scoring", err.message);
+      if (err?.status === 401 || err?.code === "invalid_api_key") {
+        openai = null;
+        console.warn("OpenAI embeddings rejected the configured key; using local job scoring.");
+      } else {
+        console.warn("OpenAI embeddings failed; using local job scoring.", {
+          status: err?.status || "unknown",
+          code: err?.code || "unknown",
+        });
+      }
       return keywordFallback();
     }
   } catch (e) {
@@ -5330,228 +5475,254 @@ app.post("/api/bug-report", (req, res) => {
   })();
 });
 
-app.get("/api/profile", (req, res) => {
-  const authUser = req.authUser || (req.authUser === undefined ? null : null);
-  const email = authUser?.email || "demo@example.com";
-  const inferredName = authUser?.name || String(email).split("@")[0] || "Demo User";
-  const userDashboardState = authUser?.dashboardState || {};
-  res.json({
-    user: { name: inferredName, email, title: "Data Engineer" },
+function getProfileData(user) {
+  const profile = user.profileData || {};
+  const dashboardState = user.dashboardState || {};
+  const resumeEditor = profile.resumeEditor || {};
+  const history = Array.isArray(dashboardState.analyzerHistory) ? dashboardState.analyzerHistory : [];
+  const latestAnalysis = history.at(-1)?.result || {};
+  const savedBoard = dashboardState.applicationBoard || {};
+  const savedJobs = Object.entries(savedBoard).flatMap(([status, value]) => {
+    if (Array.isArray(value)) {
+      return value.map((job) => ({ ...job, status: job.status || status }));
+    }
+    return value && typeof value === "object" && (value.title || value.role)
+      ? [{ ...value, status: value.status || "Saved" }]
+      : [];
+  });
+  const skills = Array.isArray(profile.skills) && profile.skills.length
+    ? profile.skills
+    : Array.isArray(latestAnalysis.skills)
+      ? latestAnalysis.skills
+      : profile.interests || [];
+  const scoreHistory = history
+    .map((item) => {
+      const score = Number(
+        item?.ats?.score ??
+          item?.result?.atsSimulation?.score ??
+          item?.result?.scores?.final ??
+          item?.result?.scores?.ats
+      );
+      return Number.isFinite(score) && score > 0
+        ? { date: item.timestamp || null, ats: score }
+        : null;
+    })
+    .filter(Boolean);
+  const missingSkills = Array.isArray(latestAnalysis.missing_skills) ? latestAnalysis.missing_skills : [];
+  const recommendations = Array.isArray(latestAnalysis.improvements)
+    ? latestAnalysis.improvements
+        .map((item) => (typeof item === "string" ? item : item?.action))
+        .filter(Boolean)
+    : [];
+  const resumes = [
+    ...(Array.isArray(profile.resumes) ? profile.resumes : []),
+    ...history.map((item) => item?.fileName).filter(Boolean),
+  ].filter((resume, index, list) => list.indexOf(resume) === index);
+  const profileFields = [
+    user.name,
+    user.email,
+    profile.title,
+    resumeEditor.headline,
+    resumeEditor.summary,
+    resumeEditor.targetRole,
+    skills.length,
+    (profile.portfolio || []).length,
+    resumes.length,
+  ];
+  const profileStrength = Math.round(
+    (profileFields.filter(Boolean).length / profileFields.length) * 100
+  );
+  const applicationBoard = savedBoard && typeof savedBoard === "object" ? savedBoard : {};
+  const appliedCount = Array.isArray(applicationBoard.applied) ? applicationBoard.applied.length : 0;
+  const interviewCount = Array.isArray(applicationBoard.interviewing)
+    ? applicationBoard.interviewing.length
+    : 0;
+  const providerLabels = {
+    google: "Google",
+    github: "GitHub",
+    local: "Email and password",
+  };
+  const provider = providerLabels[user.provider] || "Account";
+  const title = profile.title || "";
+  const targetRole = resumeEditor.targetRole || "";
+  const summary = resumeEditor.summary || latestAnalysis.ai_summary || "";
+  const notifications = Array.isArray(dashboardState.customNotifications)
+    ? dashboardState.customNotifications
+    : [];
+
+  return {
+    user: { name: user.name || "", email: user.email || "", title },
     resumeSummary: {
-      roleFit: "AI / Data Science",
-      topSkills: ["Python", "ML", "NLP"],
-      experienceLevel: "Intermediate",
-      bestMatchingJobs: 8,
-      blurb: "5+ years building data pipelines, NLP models, and analytics dashboards.",
+      roleFit: targetRole,
+      topSkills: skills.slice(0, 5),
+      experienceLevel: profile.experienceLevel || "",
+      bestMatchingJobs: savedJobs.length,
+      blurb: summary,
     },
-    skillProfile: [
-      { skill: "Python", score: 90 },
-      { skill: "Machine Learning", score: 82 },
-      { skill: "SQL", score: 68 },
-      { skill: "NLP", score: 74 },
-      { skill: "Airflow", score: 65 },
-    ],
-    jobMatchStats: { analyzed: 120, high: 15, medium: 40, low: 65 },
-    scoreHistory: [
-      { date: "2026-01-10", ats: 62 },
-      { date: "2026-02-02", ats: 71 },
-      { date: "2026-03-01", ats: 80 },
-    ],
-    resumes: ["Resume_v1.pdf", "Resume_Internship.pdf", "Resume_AI_Role.pdf"],
-    recommendations: ["Add SQL to improve match score", "Add more ML projects", "Add measurable achievements"],
-    activity: [
-      { date: "2026-03-16", action: "Analyzed resume for ML Engineer job" },
-      { date: "2026-03-15", action: "Generated AI feedback" },
-      { date: "2026-03-14", action: "Compared resume versions" },
-      { date: "2026-03-12", action: "Applied to 3 jobs" },
-    ],
-    portfolio: ["https://github.com/demo", "https://linkedin.com/in/demo", "https://demo.dev"],
-    connectedAccounts: ["LinkedIn", "GitHub", "Google"],
-    interests: ["Machine Learning", "Backend Systems", "Product Thinking", "Data Platforms"],
-    savedJobs: [
-      { id: "sj1", title: "ML Engineer", company: "VisionAI", match: 92, status: "Saved" },
-      { id: "sj2", title: "Data Engineer", company: "DataWorks", match: 88, status: "Applied" },
-      { id: "sj3", title: "Backend Engineer", company: "Acme", match: 81, status: "Review later" },
-    ],
-    progressTracking: [
-      { label: "Resume readiness", value: 80, target: 100 },
-      { label: "Interview confidence", value: 72, target: 100 },
-      { label: "Skill coverage", value: 68, target: 100 },
-      { label: "Application momentum", value: 54, target: 100 },
-    ],
+    skillProfile: skills.map((skill) => ({ skill })),
+    jobMatchStats: {
+      analyzed: history.length,
+      high: savedJobs.filter((job) => Number(job.match || job.fit || 0) >= 85).length,
+      medium: savedJobs.filter((job) => {
+        const score = Number(job.match || job.fit || 0);
+        return score >= 65 && score < 85;
+      }).length,
+      low: savedJobs.filter((job) => Number(job.match || job.fit || 0) < 65).length,
+    },
+    scoreHistory,
+    resumes,
+    recommendations,
+    activity: history.map((item) => ({
+      date: item.timestamp || null,
+      action: `Analyzed ${item.fileName || "resume"}${item.jobDescription ? " for a job" : ""}`,
+    })),
+    portfolio: Array.isArray(profile.portfolio) ? profile.portfolio : [],
+    connectedAccounts: [provider],
+    interests: Array.isArray(profile.interests) ? profile.interests : [],
+    savedJobs,
+    progressTracking: scoreHistory.length
+      ? [{ label: "Latest resume score", value: scoreHistory.at(-1).ats, target: 100 }]
+      : [],
     preferences: {
-      notifications: {
-        jobAlerts: true,
-        interviewReminders: true,
-        resumeTips: true,
-        weeklyReport: true,
-      },
-      theme: "light",
+      notifications: user.preferences?.notifications || {},
+      theme: profile.theme || "",
     },
-    security: { mfa: true, lastLogin: "2026-03-16", privacy: { recruiterView: true, anonymized: true, privateMode: false } },
-    achievements: [
-      "Resume Optimizer (Improved score 20%)",
-      "Skill Builder (Added 5 new skills)",
-      "Interview Ready (Generated 50 questions)",
-    ],
+    security: {
+      mfa: Boolean(user.mfaEnabled),
+      lastLogin: user.lastLogin || null,
+      privacy: profile.privacy || {
+        recruiterView: false,
+        anonymized: false,
+        privateMode: false,
+      },
+    },
+    achievements: [],
     careerInsights: {
-      bestRole: "Machine Learning Engineer",
-      salaryRange: "₹8–12 LPA",
-      topSkillsToLearn: ["Docker", "AWS"],
-      profileStrength: 78,
+      bestRole: targetRole,
+      salaryRange: "",
+      topSkillsToLearn: missingSkills.slice(0, 5),
+      profileStrength,
     },
     momentum: {
-      weeklyStreak: 6,
-      applicationsThisWeek: 5,
-      interviewsThisWeek: 2,
-      strongestArea: "Resume quality",
-      weakestArea: "Cloud deployment proof",
+      weeklyStreak: null,
+      applicationsThisWeek: appliedCount,
+      interviewsThisWeek: interviewCount,
+      strongestArea: skills.length ? "Skills on your profile" : "",
+      weakestArea: missingSkills[0] || "",
     },
-    weeklyActionPlan: [
-      {
-        title: "Upgrade one resume bullet with proof",
-        category: "Resume",
-        effort: "20 min",
-        impact: "High",
-        detail: "Add one metric-driven backend or ML achievement to your top project section.",
-      },
-      {
-        title: "Apply to 3 high-fit jobs",
-        category: "Applications",
-        effort: "45 min",
-        impact: "High",
-        detail: "Prioritize ML Engineer and Data Engineer roles above 80% fit.",
-      },
-      {
-        title: "Run one mock interview",
-        category: "Interview",
-        effort: "30 min",
-        impact: "Medium",
-        detail: "Practice impact storytelling using STAR for one technical and one behavioral answer.",
-      },
-      {
-        title: "Close one cloud skill gap",
-        category: "Learning",
-        effort: "60 min",
-        impact: "Medium",
-        detail: "Complete one AWS or Docker lab and add it to project notes.",
-      },
-    ],
+    weeklyActionPlan: recommendations.map((item) => ({
+      title: item,
+      category: "Resume",
+      effort: "",
+      impact: "",
+      detail: item,
+    })),
     opportunityRadar: {
-      targetCompanies: ["Turing", "NielsenIQ", "Walmart Global Tech", "Fractal", "Jio Platforms"],
-      nextRoles: ["Machine Learning Engineer", "Data Engineer", "Applied AI Engineer"],
-      hiringSignals: [
-        "Your Python + SQL combination is already strong for data-heavy roles.",
-        "Adding Docker + cloud deployment evidence will unlock more shortlist-ready AI roles.",
-        "Interview preparation is now the biggest multiplier after resume quality.",
-      ],
-      networkingMoves: [
-        "Reach out to 2 alumni working in ML or backend roles this week.",
-        "Post one project improvement on LinkedIn with a measurable outcome.",
-      ],
+      targetCompanies: [],
+      nextRoles: targetRole ? [targetRole] : [],
+      hiringSignals: missingSkills.map((skill) => `Consider adding evidence for ${skill} if you have it.`),
+      networkingMoves: [],
     },
-    marketSignals: [
-      { label: "AI/ML hiring relevance", value: 82, note: "Strong demand for applied projects and deployment proof" },
-      { label: "Backend role compatibility", value: 76, note: "Your current stack still maps well to product engineering roles" },
-      { label: "Cloud readiness", value: 58, note: "This is the main gap limiting premium shortlist chances" },
-    ],
-    coachPrompts: [
-      "Give me a 7-day action plan to improve my shortlist chances.",
-      "Which of my current skills should I market more aggressively?",
-      "How should I present my projects for ML engineer interviews?",
-    ],
-    notificationsCenter: [
-      {
-        id: "notif-1",
-        type: "resume",
-        priority: "high",
-        createdAt: "2026-03-20T08:30:00.000Z",
-        title: "Resume score improved this week",
-        message: "Your ATS trend is up. One more quantified project bullet could push you past 82.",
-        cta: "Open Resume Feedback",
-      },
-      {
-        id: "notif-2",
-        type: "jobs",
-        priority: "medium",
-        createdAt: "2026-03-19T16:10:00.000Z",
-        title: "3 roles are above 85% fit",
-        message: "You have strong overlap for ML Engineer and Data Engineer openings. Apply before the weekend.",
-        cta: "Open Job Matcher",
-      },
-      {
-        id: "notif-3",
-        type: "interview",
-        priority: "medium",
-        createdAt: "2026-03-18T12:45:00.000Z",
-        title: "Interview consistency is slipping",
-        message: "You practiced less this week. One mock session now would protect your momentum.",
-        cta: "Open Interview Prep",
-      },
-    ],
-    learningPlan: [
-      {
-        week: "Week 1",
-        focus: "Docker fundamentals",
-        resource: "YouTube: Docker for Beginners",
-        outcome: "Containerize one existing project locally",
-      },
-      {
-        week: "Week 2",
-        focus: "AWS deployment basics",
-        resource: "Coursera: AWS Cloud Technical Essentials",
-        outcome: "Deploy a simple API or ML demo to cloud infrastructure",
-      },
-      {
-        week: "Week 3",
-        focus: "Interview storytelling",
-        resource: "Platform mock interview practice",
-        outcome: "Prepare 5 STAR stories with measurable outcomes",
-      },
-    ],
-    applicationBoard: {
-      applied: [
-        { id: "ap-1", company: "DataWorks", role: "Data Engineer", status: "Applied", fit: 88 },
-        { id: "ap-2", company: "VisionAI", role: "ML Engineer", status: "Applied", fit: 92 },
-      ],
-      interviewing: [
-        { id: "ap-3", company: "Northwind", role: "Backend Engineer", status: "Interviewing", fit: 81 },
-      ],
-      saved: [
-        { id: "ap-4", company: "Fractal", role: "Applied AI Engineer", status: "Saved", fit: 86 },
-        { id: "ap-5", company: "Acme", role: "Software Engineer", status: "Saved", fit: 77 },
-      ],
-    },
+    marketSignals: [],
+    coachPrompts: targetRole ? [`Help me prepare for a ${targetRole} role using my profile.`] : [],
+    notificationsCenter: notifications,
+    learningPlan: Object.entries(dashboardState.learningProgress || {}).map(([focus, progress], index) => ({
+      week: `Step ${index + 1}`,
+      focus,
+      resource: "",
+      outcome: String(progress),
+    })),
+    applicationBoard,
     dashboardState: {
-      applicationBoard: userDashboardState.applicationBoard || null,
-      learningProgress: userDashboardState.learningProgress || {},
-      hiddenNotifications: Array.isArray(userDashboardState.hiddenNotifications)
-        ? userDashboardState.hiddenNotifications
+      applicationBoard: dashboardState.applicationBoard || null,
+      learningProgress: dashboardState.learningProgress || {},
+      hiddenNotifications: Array.isArray(dashboardState.hiddenNotifications)
+        ? dashboardState.hiddenNotifications
         : [],
-      customNotifications: Array.isArray(userDashboardState.customNotifications)
-        ? userDashboardState.customNotifications
-        : [],
-      analyzerHistory: Array.isArray(userDashboardState.analyzerHistory)
-        ? userDashboardState.analyzerHistory
-        : [],
-      aiModeSessions: Array.isArray(userDashboardState.aiModeSessions)
-        ? userDashboardState.aiModeSessions
-        : [],
-      sharedResumes: Array.isArray(userDashboardState.sharedResumes)
-        ? userDashboardState.sharedResumes
-        : [],
+      customNotifications: notifications,
+      analyzerHistory: history,
+      aiModeSessions: Array.isArray(dashboardState.aiModeSessions) ? dashboardState.aiModeSessions : [],
+      sharedResumes: Array.isArray(dashboardState.sharedResumes) ? dashboardState.sharedResumes : [],
     },
-    resumeVersions: [
-      { version: "v1", date: "2026-01-05" },
-      { version: "v2", date: "2026-02-01" },
-      { version: "v3", date: "2026-03-01" },
-    ],
+    resumeVersions: history.map((item, index) => ({
+      version: item.versionLabel || `Analysis ${index + 1}`,
+      date: item.timestamp || null,
+    })),
     resumeEditor: {
-      summary: "Data-focused engineer building AI-assisted products and scalable backend workflows.",
-      headline: "Data Engineer | AI Product Builder",
-      targetRole: "Machine Learning Engineer",
+      summary: resumeEditor.summary || "",
+      headline: resumeEditor.headline || "",
+      targetRole,
     },
-  });
+  };
+}
+
+app.get("/api/profile", requireAuth, (req, res) => {
+  res.json(getProfileData(req.authUser));
+});
+
+app.put("/api/profile", requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const profile = { ...(req.authUser.profileData || {}) };
+    const resumeEditor = { ...(profile.resumeEditor || {}) };
+    const stringFields = {
+      title: { target: profile, max: 120 },
+      headline: { target: resumeEditor, max: 180 },
+      summary: { target: resumeEditor, max: 2000 },
+      targetRole: { target: resumeEditor, max: 120 },
+    };
+
+    for (const [field, { target, max }] of Object.entries(stringFields)) {
+      if (!Object.hasOwn(body, field)) continue;
+      if (typeof body[field] !== "string" || body[field].length > max) {
+        return res.status(400).json({ message: `Invalid ${field}` });
+      }
+      target[field] = body[field].trim();
+    }
+
+    if (Object.hasOwn(body, "name")) {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!name || name.length > 120) {
+        return res.status(400).json({ message: "Name must be between 1 and 120 characters" });
+      }
+      req.authUser.name = name;
+    }
+
+    for (const field of ["interests", "portfolio"]) {
+      if (!Object.hasOwn(body, field)) continue;
+      if (!Array.isArray(body[field]) || body[field].length > 30) {
+        return res.status(400).json({ message: `Invalid ${field}` });
+      }
+      if (body[field].some((value) => typeof value !== "string")) {
+        return res.status(400).json({ message: `Invalid ${field}` });
+      }
+      const values = body[field].map((value) => value.trim()).filter(Boolean);
+      if (values.some((value) => value.length > 300)) {
+        return res.status(400).json({ message: `Invalid ${field}` });
+      }
+      if (field === "portfolio") {
+        const hasInvalidUrl = values.some((value) => {
+          try {
+            return !["http:", "https:"].includes(new URL(value).protocol);
+          } catch {
+            return true;
+          }
+        });
+        if (hasInvalidUrl) {
+          return res.status(400).json({ message: "Portfolio links must use http or https" });
+        }
+      }
+      profile[field] = values;
+    }
+
+    profile.resumeEditor = resumeEditor;
+    req.authUser.profileData = profile;
+    await req.authUser.save();
+    res.json({ saved: true });
+  } catch (error) {
+    console.error("Profile save failed", error);
+    res.status(500).json({ message: "Profile save failed" });
+  }
 });
 
 app.put("/api/dashboard-state", requireAuth, async (req, res) => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 
 const HISTORY_KEY = "resume-comparison-history";
@@ -310,17 +310,27 @@ export default function ResumeComparison() {
   const [resultB, setResultB] = useState(null);
   const [compareMeta, setCompareMeta] = useState(null);
   const [status, setStatus] = useState("");
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
   const [isComparing, setIsComparing] = useState(false);
+
+  const saveHistory = useCallback((entry) => {
+    setHistory((previous) => [entry, ...previous].slice(0, 8));
+  }, []);
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(HISTORY_KEY);
-      if (raw) setHistory(JSON.parse(raw));
-    } catch {
-      setHistory([]);
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    } catch (error) {
+      console.error("Failed to save resume comparison history.", error);
     }
-  }, []);
+  }, [history]);
 
   useEffect(() => {
     try {
@@ -351,7 +361,7 @@ export default function ResumeComparison() {
     } finally {
       localStorage.removeItem(PREFILL_KEY);
     }
-  }, []);
+  }, [saveHistory]);
 
   const comparison = useMemo(() => {
     if (!resultA || !resultB) return null;
@@ -364,16 +374,6 @@ export default function ResumeComparison() {
       finalChecklist: buildFinalChecklist(resultA, resultB, keywords),
     };
   }, [compareMeta, resultA, resultB]);
-
-  const saveHistory = (entry) => {
-    const next = [entry, ...history].slice(0, 8);
-    setHistory(next);
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore local storage failures and keep the session result visible.
-    }
-  };
 
   const analyzeFile = async (file, label) => {
     const formData = new FormData();

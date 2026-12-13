@@ -3,21 +3,21 @@ import { api } from "../api";
 import { auth } from "../auth";
 import { useNavigate } from "react-router-dom";
 
-const PROFILE_STORAGE_KEY = "profile_workspace";
-
 const bar = (pct) => ({ width: `${Math.max(0, Math.min(100, pct || 0))}%` });
 
-function readStoredProfile() {
+const photoStorageKey = (email) =>
+  `profile_photo:${encodeURIComponent(String(email || "guest").trim().toLowerCase())}`;
+
+function readStoredPhoto(email) {
   try {
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    return localStorage.getItem(photoStorageKey(email)) || "";
   } catch {
-    return null;
+    return "";
   }
 }
 
-function persistProfile(payload) {
-  localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(payload));
+function persistPhoto(email, photo) {
+  localStorage.setItem(photoStorageKey(email), photo);
 }
 
 function MetricCard({ title, value, hint, icon, tone = "from-white to-slate-50" }) {
@@ -67,25 +67,6 @@ function InfoPill({ children, tone = "pill-primary" }) {
   return <span className={tone}>{children}</span>;
 }
 
-function mergeProfile(base, stored) {
-  if (!stored) return base;
-  return {
-    ...base,
-    user: {
-      ...base.user,
-      ...(stored.user || {}),
-    },
-    resumes: stored.resumes || base.resumes,
-    resumeEditor: {
-      ...(base.resumeEditor || {}),
-      ...(stored.resumeEditor || {}),
-    },
-    interests: stored.interests || base.interests,
-    portfolio: stored.portfolio || base.portfolio,
-    photo: stored.photo || "",
-  };
-}
-
 function calculateProfileCompletion(data = {}) {
   if (!data || !data.user) return 0;
   const fields = [
@@ -109,17 +90,16 @@ export default function Profile() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
   const avatarInputRef = useRef(null);
-  const resumeInputRef = useRef(null);
   const navigate = useNavigate();
 
   useEffect(() => {
-    const isAuth = auth.isAuthed();
-
     (async () => {
       try {
         const res = await api.profile();
-        const merged = mergeProfile(res, readStoredProfile());
+        const merged = { ...res, photo: readStoredPhoto(res.user?.email) };
         setData(merged);
         setDraft({
           name: merged.user.name || "",
@@ -131,21 +111,12 @@ export default function Profile() {
           portfolio: (merged.portfolio || []).join("\n"),
           photo: merged.photo || "",
         });
-
-        if (!isAuth) {
-          // In guest/demo mode, keep page visible and show helpful label.
-          setError("");
-        }
       } catch (e) {
         console.error("Profile load error:", e);
         if (e.message?.includes("Authentication") || e.message?.includes("401")) {
-          // For private deployments, redirect to login in auth-required cases.
-          if (isAuth) {
-            auth.clear();
-            navigate("/login");
-            return;
-          }
-          // For demo mode fallback, continue with last-known data.
+          auth.clear();
+          navigate("/login");
+          return;
         }
         setError(e.message || "Failed to load profile");
       }
@@ -159,12 +130,7 @@ export default function Profile() {
 
   const profileCompletion = useMemo(() => calculateProfileCompletion(data), [data]);
   const liveSavedJobs = useMemo(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem("resumeai_saved_jobs") || "[]");
-      return Array.isArray(stored) && stored.length ? stored : data?.savedJobs || [];
-    } catch {
-      return data?.savedJobs || [];
-    }
+    return Array.isArray(data?.savedJobs) ? data.savedJobs : [];
   }, [data]);
 
   const logout = () => {
@@ -186,6 +152,7 @@ export default function Profile() {
     });
     setEditing(true);
     setSaveMessage("");
+    setSaveError("");
   };
 
   const cancelEdit = () => {
@@ -202,9 +169,10 @@ export default function Profile() {
     });
     setEditing(false);
     setSaveMessage("Changes discarded.");
+    setSaveError("");
   };
 
-  const saveProfile = () => {
+  const saveProfile = async () => {
     if (!data || !draft) return;
     const next = {
       ...data,
@@ -227,66 +195,55 @@ export default function Profile() {
         .split("\n")
         .map((item) => item.trim())
         .filter(Boolean),
-      photo: draft.photo || "",
     };
 
-    setData(next);
-    persistProfile({
-      user: next.user,
-      resumeEditor: next.resumeEditor,
-      interests: next.interests,
-      portfolio: next.portfolio,
-      resumes: next.resumes,
-      photo: next.photo,
-    });
-    setEditing(false);
-    setSaveMessage("Profile updated successfully.");
+    setSaving(true);
+    setSaveError("");
+    setSaveMessage("");
+    try {
+      await api.updateProfile({
+        name: next.user.name,
+        title: next.user.title,
+        headline: next.resumeEditor.headline,
+        summary: next.resumeEditor.summary,
+        targetRole: next.resumeEditor.targetRole,
+        interests: next.interests,
+        portfolio: next.portfolio,
+      });
+      const saved = await api.profile();
+      setData({ ...saved, photo: readStoredPhoto(saved.user?.email) });
+      setEditing(false);
+      setSaveMessage("Profile saved to your account.");
+    } catch (saveFailure) {
+      setSaveError(saveFailure.message || "Failed to save profile. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const onAvatarChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 2 * 1024 * 1024) {
+      setSaveError("Choose an image smaller than 2 MB.");
+      e.target.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
-      setDraft((current) => ({ ...current, photo: reader.result }));
-      if (!editing) {
-        setData((current) => {
-          if (!current) return current;
-          const next = { ...current, photo: reader.result };
-          persistProfile({
-            user: next.user,
-            resumeEditor: next.resumeEditor,
-            interests: next.interests,
-            portfolio: next.portfolio,
-            resumes: next.resumes,
-            photo: next.photo,
-          });
-          return next;
-        });
-        setSaveMessage("Profile image updated.");
+      try {
+        const photo = String(reader.result || "");
+        persistPhoto(data?.user?.email, photo);
+        setData((current) => current && { ...current, photo });
+        setDraft((current) => current && { ...current, photo });
+        setSaveMessage("Profile photo saved on this device.");
+        setSaveError("");
+      } catch {
+        setSaveError("Could not save the photo in this browser. Try a smaller image.");
       }
     };
+    reader.onerror = () => setSaveError("Could not read the selected image.");
     reader.readAsDataURL(file);
-  };
-
-  const onResumeUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setData((current) => {
-      if (!current) return current;
-      const nextResumes = [...(current.resumes || []), file.name];
-      const next = { ...current, resumes: nextResumes };
-      persistProfile({
-        user: next.user,
-        resumeEditor: next.resumeEditor,
-        interests: next.interests,
-        portfolio: next.portfolio,
-        resumes: next.resumes,
-        photo: next.photo,
-      });
-      return next;
-    });
-    setSaveMessage("Resume uploaded to your profile list.");
   };
 
   if (error) return (
@@ -318,8 +275,8 @@ export default function Profile() {
         <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr] items-start">
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
-              <InfoPill tone="pill bg-white/10 text-white border-white/20">✨ Premium profile hub</InfoPill>
-              <InfoPill tone="pill bg-emerald-500/15 text-emerald-100 border-emerald-300/20">{data?.careerInsights?.bestRole || "Best role"}</InfoPill>
+              <InfoPill tone="pill bg-white/10 text-white border-white/20">Personal profile</InfoPill>
+              <InfoPill tone="pill bg-emerald-500/15 text-emerald-100 border-emerald-300/20">{data?.careerInsights?.bestRole || "Target role not set"}</InfoPill>
             </div>
 
             <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:items-start sm:text-left">
@@ -345,7 +302,7 @@ export default function Profile() {
               <div className="min-w-0 pt-1">
                 <h1 className="text-2xl font-bold leading-tight text-white profile-text sm:text-3xl">{editing ? draft.name || "Your name" : data?.user?.name || "Your name"}</h1>
                 <p className="mt-1 text-base text-slate-200 profile-text-muted">{editing ? draft.title || "Your title" : data?.user?.title || "Your title"}</p>
-                <p className="mt-1 text-sm text-slate-300 profile-text-muted">{data?.user?.email || "your.email@example.com"}</p>
+                <p className="mt-1 text-sm text-slate-300 profile-text-muted">{data?.user?.email || "Email not set"}</p>
                 <div className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
                   {(data?.interests || []).slice(0, 4).map((item) => (
                     <InfoPill key={item} tone="pill bg-white/10 text-white border-white/10">{item}</InfoPill>
@@ -356,7 +313,7 @@ export default function Profile() {
 
             <div className="rounded-3xl border border-white/10 bg-white/10 p-4 backdrop-blur-sm">
               <div className="text-xs uppercase tracking-[0.18em] text-slate-300">Profile headline</div>
-              <div className="mt-2 text-lg font-semibold text-white">{(editing ? draft.headline : data.resumeEditor?.headline) || "Build a sharper personal brand with one clear, recruiter-friendly line."}</div>
+              <div className="mt-2 text-lg font-semibold text-white">{(editing ? draft.headline : data.resumeEditor?.headline) || "Add a professional headline to your profile."}</div>
               <p className="mt-2 text-sm leading-6 text-slate-200">
                 {(editing ? draft.summary : data.resumeEditor?.summary) || data.resumeSummary?.blurb}
               </p>
@@ -378,8 +335,8 @@ export default function Profile() {
                   <div className="mt-1 text-2xl font-bold">{currentScore}%</div>
                 </div>
                 <div className="rounded-2xl bg-white/10 p-3">
-                  <div className="text-xs text-slate-300">Weekly streak</div>
-                  <div className="mt-1 text-2xl font-bold">{data?.momentum?.weeklyStreak || 0}</div>
+                  <div className="text-xs text-slate-300">Activity streak</div>
+                  <div className="mt-1 text-2xl font-bold">{data?.momentum?.weeklyStreak ?? "—"}</div>
                 </div>
               </div>
             </div>
@@ -389,33 +346,35 @@ export default function Profile() {
                 <button className="btn-primary w-full" type="button" onClick={beginEdit}>Edit profile</button>
               ) : (
                 <>
-                  <button className="btn-primary w-full" type="button" onClick={saveProfile}>Save changes</button>
-                  <button className="btn-secondary w-full border-white/20 bg-white/10 text-white hover:bg-white/15" type="button" onClick={cancelEdit}>Cancel</button>
+                  <button className="btn-primary w-full" type="button" onClick={saveProfile} disabled={saving}>
+                    {saving ? "Saving..." : "Save changes"}
+                  </button>
+                  <button className="btn-secondary w-full border-white/20 bg-white/10 text-white hover:bg-white/15" type="button" onClick={cancelEdit} disabled={saving}>Cancel</button>
                 </>
               )}
               <div className="grid grid-cols-2 gap-2">
-                <button className="btn-secondary border-white/20 bg-white/10 text-white hover:bg-white/15" type="button" onClick={() => resumeInputRef.current?.click()}>
-                  Upload resume
+                <button className="btn-secondary border-white/20 bg-white/10 text-white hover:bg-white/15" type="button" onClick={() => navigate("/analyzer")}>
+                  Analyze resume
                 </button>
                 <button className="btn-secondary border-white/20 bg-white/10 text-white hover:bg-white/15" type="button" onClick={logout}>
                   Logout
                 </button>
               </div>
               <input ref={avatarInputRef} type="file" accept="image/*" className="hidden" onChange={onAvatarChange} />
-              <input ref={resumeInputRef} type="file" className="hidden" onChange={onResumeUpload} />
             </div>
           </div>
         </div>
       </section>
 
       {saveMessage && <div className="alert-success">{saveMessage}</div>}
+      {saveError && <div className="alert-danger" role="alert">{saveError}</div>}
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-        <MetricCard title="Target role" value={data.careerInsights?.bestRole || "Not set"} hint={`Salary signal: ${data.careerInsights?.salaryRange || "—"}`} icon="🎯" tone="from-white to-teal-50" />
+        <MetricCard title="Target role" value={data.careerInsights?.bestRole || "Not set"} hint={data.careerInsights?.salaryRange ? `Salary signal: ${data.careerInsights.salaryRange}` : "Set a target role in your profile"} icon="🎯" tone="from-white to-teal-50" />
         <MetricCard title="Saved jobs" value={liveSavedJobs.length || 0} hint="Opportunities tracked across the platform" icon="💼" tone="from-white to-indigo-50" />
-        <MetricCard title="Applications" value={data.momentum?.applicationsThisWeek || 0} hint="Submitted this week" icon="📨" tone="from-white to-amber-50" />
-        <MetricCard title="Interviews" value={data.momentum?.interviewsThisWeek || 0} hint="Active conversations this week" icon="🎤" tone="from-white to-emerald-50" />
-        <MetricCard title="Profile completeness" value={`${profileCompletion}%`} hint="AI suggests at least 100% for best visibility" icon="✅" tone="from-white to-blue-50" />
+        <MetricCard title="Applications" value={data.momentum?.applicationsThisWeek || 0} hint="Tracked in your application board" icon="📨" tone="from-white to-amber-50" />
+        <MetricCard title="Interviews" value={data.momentum?.interviewsThisWeek || 0} hint="Tracked in your application board" icon="🎤" tone="from-white to-emerald-50" />
+        <MetricCard title="Profile completeness" value={`${profileCompletion}%`} hint="Based on your saved details and resume activity" icon="✅" tone="from-white to-blue-50" />
       </section>
 
       <section className="card-elevated border border-slate-200 bg-slate-50 p-4">
@@ -457,7 +416,7 @@ export default function Profile() {
               <div>
                 <div className="mb-2 text-sm font-semibold text-slate-900">Headline</div>
                 {editing ? (
-                  <input className="input" value={draft.headline} onChange={(e) => setDraft((current) => ({ ...current, headline: e.target.value }))} placeholder="e.g. AI-focused full-stack developer building career tools" />
+                  <input className="input" value={draft.headline} onChange={(e) => setDraft((current) => ({ ...current, headline: e.target.value }))} placeholder="A concise headline reflecting your experience and focus" />
                 ) : (
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">{data.resumeEditor?.headline || "—"}</div>
                 )}
@@ -498,17 +457,18 @@ export default function Profile() {
         </SectionCard>
 
         <SectionCard
-          title="Resume vault & quick launch"
-          subtitle="Keep your resume versions organized and jump into the areas that move your profile forward fastest."
+          title="Resume activity & quick launch"
+          subtitle="Review resumes analyzed with your account and jump back into your career tools."
           action={<InfoPill>Resume workspace</InfoPill>}
         >
           <div className="space-y-3">
             {(data.resumes || []).map((resume, index) => (
               <div key={`${resume}-${index}`} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
                 <span className="font-medium text-slate-800">{resume}</span>
-                {index === 0 ? <InfoPill>Primary</InfoPill> : <span className="text-slate-500">Saved</span>}
+                {index === 0 ? <InfoPill>Latest analysis</InfoPill> : <span className="text-slate-500">Analyzed</span>}
               </div>
             ))}
+            {!data.resumes?.length && <p className="text-sm text-slate-500">No resumes analyzed yet.</p>}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
@@ -533,17 +493,13 @@ export default function Profile() {
       <section className="grid gap-6 lg:grid-cols-[0.95fr_1.05fr]">
         <SectionCard title="Skill profile" subtitle="See where you are already strong and what the AI suggests you sharpen next.">
           <div className="space-y-4">
-            {(data.skillProfile || []).map((skill) => (
-              <div key={skill.skill}>
-                <div className="mb-1 flex items-center justify-between text-sm text-slate-600">
-                  <span className="font-medium text-slate-800">{skill.skill}</span>
-                  <span>{skill.score}%</span>
-                </div>
-                <div className="progress-bar">
-                  <div className="progress-fill-primary" style={bar(skill.score)} />
-                </div>
+            {(data.skillProfile || []).length ? (
+              <div className="flex flex-wrap gap-2">
+                {data.skillProfile.map((skill) => (
+                  <InfoPill key={skill.skill} tone="pill bg-slate-100 text-slate-700 border-slate-200">{skill.skill}</InfoPill>
+                ))}
               </div>
-            ))}
+            ) : <p className="text-sm text-slate-500">Skills will appear after you analyze a resume or add interests.</p>}
           </div>
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
             <div className="text-sm font-semibold text-slate-900">AI recommendations</div>
@@ -642,9 +598,9 @@ export default function Profile() {
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="text-sm font-semibold text-slate-900">Strongest area</div>
-              <div className="mt-2 text-base font-semibold text-slate-800">{data.momentum?.strongestArea || "Resume quality"}</div>
+              <div className="mt-2 text-base font-semibold text-slate-800">{data.momentum?.strongestArea || "Not enough activity yet"}</div>
               <div className="mt-3 text-sm font-semibold text-slate-900">Weakest area</div>
-              <div className="mt-2 text-sm text-slate-700">{data.momentum?.weakestArea || "Cloud deployment proof"}</div>
+              <div className="mt-2 text-sm text-slate-700">{data.momentum?.weakestArea || "Not enough analysis data yet"}</div>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="text-sm font-semibold text-slate-900">Coach prompts</div>

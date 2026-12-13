@@ -406,12 +406,18 @@ export const api = {
       method: "POST",
     }),
   oauthGoogle: () => {
-    window.location.href = "/api/auth/google";
+    window.location.assign(buildUrl("/api/auth/google"));
   },
   oauthGithub: () => {
-    window.location.href = "/api/auth/github";
+    window.location.assign(buildUrl("/api/auth/github"));
   },
   profile: () => fetchJSON("/api/profile"),
+  updateProfile: (payload) =>
+    fetchJSON("/api/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
   saveDashboardState: (payload) =>
     fetchJSON("/api/dashboard-state", {
       method: "PUT",

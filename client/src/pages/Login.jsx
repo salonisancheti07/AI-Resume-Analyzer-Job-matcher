@@ -6,10 +6,12 @@ import { auth } from "../auth";
 const oauthMessages = {
   failed: "OAuth sign-in failed. Please try again.",
   server_unavailable: "The authentication server is not running. Start the server on port 5000, then try again.",
-  google_unavailable: "Google sign-in is not fully configured on the server yet.",
-  google_invalid_credentials: "Google sign-in is misconfigured on the server. The Google client secret is invalid, so please use email login for now or update the server OAuth credentials.",
-  github_unavailable: "GitHub sign-in is not fully configured on the server yet.",
-  github_invalid_credentials: "GitHub sign-in is misconfigured on the server. Please use email login for now or update the server OAuth credentials.",
+  google_unavailable: "Google sign-in is disabled because GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, or GOOGLE_CALLBACK_URL is missing or still a placeholder in server/.env.",
+  google_failed: "Google sign-in failed. Check the Google OAuth credentials and registered callback URL, then try again.",
+  google_invalid_credentials: "Google sign-in is misconfigured. Check the Google OAuth client credentials and registered callback URL.",
+  github_unavailable: "GitHub sign-in is disabled because GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, or GITHUB_CALLBACK_URL is missing or still a placeholder in server/.env.",
+  github_failed: "GitHub sign-in failed. Check the GitHub OAuth credentials and registered callback URL, then try again.",
+  github_invalid_credentials: "GitHub sign-in is misconfigured. Check the GitHub OAuth client credentials and registered callback URL.",
 };
 
 const featureList = [
@@ -19,7 +21,7 @@ const featureList = [
   "Skill gap analysis and learning paths",
 ];
 
-export default function Login() {
+export default function Login({ onAuthenticated }) {
   const [searchParams] = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -41,6 +43,7 @@ export default function Login() {
     try {
       const response = await api.login({ email, password, rememberMe });
       auth.setSession(response.token, response.user, { rememberMe });
+      onAuthenticated(response.user);
       navigate(nextPath, { replace: true });
     } catch (err) {
       setError(err.message || "Login failed");

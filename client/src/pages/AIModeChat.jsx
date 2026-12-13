@@ -397,7 +397,7 @@ export default function AIModeChat() {
 
         {/* Messages */}
         <div className="min-h-0 flex-1 overflow-y-auto p-3 space-y-3 bg-slate-50 md:p-6 md:space-y-4">
-          {messages.map((msg, idx) => (
+          {messages.map((msg) => (
             <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
               <div
                 className={`max-w-[86vw] rounded-lg px-3 py-2.5 md:max-w-2xl md:px-4 md:py-3 ${

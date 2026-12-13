@@ -1,5 +1,5 @@
 import { BrowserRouter, Routes, Route, NavLink, useLocation, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { auth } from "./auth";
 import { api } from "./api";
 import Home from "./pages/Home";
@@ -90,24 +90,28 @@ function PublicAuthRoute({ children, authReady, isAuthenticated }) {
   return isAuthenticated ? <Navigate to="/dashboard" replace /> : children;
 }
 
-function AuthCallback() {
+function AuthCallback({ onAuthenticated }) {
   const navigate = useNavigate();
+  const { hash } = useLocation();
   const [params] = useSearchParams();
 
   useEffect(() => {
-    const token = params.get("token");
-    const userParam = params.get("user");
+    const fragmentParams = new URLSearchParams(hash.replace(/^#/, ""));
+    const token = fragmentParams.get("token") || params.get("token");
+    const userParam = fragmentParams.get("user") || params.get("user");
     if (!token || !userParam) {
       navigate("/login?oauth=failed", { replace: true });
       return;
     }
     try {
-      auth.setSession(token, JSON.parse(userParam), { rememberMe: false });
+      const user = JSON.parse(userParam);
+      auth.setSession(token, user, { rememberMe: false });
+      onAuthenticated(user);
       navigate("/dashboard", { replace: true });
     } catch {
       navigate("/login?oauth=failed", { replace: true });
     }
-  }, [navigate, params]);
+  }, [hash, navigate, onAuthenticated, params]);
 
   return <p className="text-sm text-slate-500">Completing sign in...</p>;
 }
@@ -469,6 +473,10 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
+  const handleOAuthAuthenticated = useCallback((user) => {
+    setCurrentUser(user);
+    setIsAuthenticated(true);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -558,11 +566,11 @@ export default function App() {
             <Route path="/contact" element={<Contact />} />
             <Route path="/templates" element={<ResumeTemplates />} />
             <Route path="/shared-resume/:shareId" element={<SharedResume />} />
-            <Route path="/login" element={<PublicAuthRoute authReady={authReady} isAuthenticated={isAuthenticated}><Login /></PublicAuthRoute>} />
-            <Route path="/signup" element={<PublicAuthRoute authReady={authReady} isAuthenticated={isAuthenticated}><Signup /></PublicAuthRoute>} />
+            <Route path="/login" element={<PublicAuthRoute authReady={authReady} isAuthenticated={isAuthenticated}><Login onAuthenticated={handleOAuthAuthenticated} /></PublicAuthRoute>} />
+            <Route path="/signup" element={<PublicAuthRoute authReady={authReady} isAuthenticated={isAuthenticated}><Signup onAuthenticated={handleOAuthAuthenticated} /></PublicAuthRoute>} />
             <Route path="/profile" element={<ProtectedRoute authReady={authReady} isAuthenticated={isAuthenticated}><Profile /></ProtectedRoute>} />
             <Route path="/coach" element={<ProtectedRoute authReady={authReady} isAuthenticated={isAuthenticated}><CareerCoach /></ProtectedRoute>} />
-            <Route path="/auth/callback" element={<AuthCallback />} />
+            <Route path="/auth/callback" element={<AuthCallback onAuthenticated={handleOAuthAuthenticated} />} />
           </Routes>
         </Suspense>
       </Layout>

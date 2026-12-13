@@ -20,6 +20,7 @@ const userSchema = new mongoose.Schema(
         weeklyReport: { type: Boolean, default: true },
       },
     },
+    profileData: { type: mongoose.Schema.Types.Mixed, default: {} },
     dashboardState: {
       applicationBoard: { type: mongoose.Schema.Types.Mixed, default: {} },
       learningProgress: { type: mongoose.Schema.Types.Mixed, default: {} },

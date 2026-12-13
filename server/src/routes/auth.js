@@ -9,7 +9,14 @@ import { buildAuthToken, sanitizeUser, setAuthCookie } from "../auth/session.js"
 export function createAuthRouter({ jwtSecret, frontendUrl, requireAuth }) {
   const router = express.Router();
   const buildOauthErrorRedirect = (provider, code = "failed") =>
-    `${frontendUrl}/login?oauth=${provider}_${code}`;
+    `${frontendUrl.replace(/\/+$/, "")}/login?oauth=${provider}_${code}`;
+  const buildOauthSuccessRedirect = (user, token) => {
+    const callbackParams = new URLSearchParams({
+      token,
+      user: JSON.stringify(user),
+    });
+    return `${frontendUrl.replace(/\/+$/, "")}/auth/callback#${callbackParams.toString()}`;
+  };
 
   router.post("/signup", async (req, res) => {
     try {
@@ -145,8 +152,7 @@ export function createAuthRouter({ jwtSecret, frontendUrl, requireAuth }) {
           const safeUser = sanitizeUser(user);
           const token = buildAuthToken(safeUser, jwtSecret, false);
           setAuthCookie(res, token, false);
-          const encodedUser = encodeURIComponent(JSON.stringify(safeUser));
-          return res.redirect(`${frontendUrl}/auth/callback?token=${encodeURIComponent(token)}&user=${encodedUser}`);
+          return res.redirect(buildOauthSuccessRedirect(safeUser, token));
         } catch (callbackError) {
           return next(callbackError);
         }
@@ -178,8 +184,7 @@ export function createAuthRouter({ jwtSecret, frontendUrl, requireAuth }) {
           const safeUser = sanitizeUser(user);
           const token = buildAuthToken(safeUser, jwtSecret, false);
           setAuthCookie(res, token, false);
-          const encodedUser = encodeURIComponent(JSON.stringify(safeUser));
-          return res.redirect(`${frontendUrl}/auth/callback?token=${encodeURIComponent(token)}&user=${encodedUser}`);
+          return res.redirect(buildOauthSuccessRedirect(safeUser, token));
         } catch (callbackError) {
           return next(callbackError);
         }

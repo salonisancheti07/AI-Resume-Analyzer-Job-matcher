@@ -258,6 +258,17 @@ const EXAMPLE_LIBRARY = {
   },
 };
 
+const inferTargetRole = (analysis) => {
+  const skills = new Set((analysis?.skills || []).map((item) => String(item).toLowerCase()));
+  if (skills.has("pytorch") || skills.has("tensorflow") || skills.has("ml")) return "ML Engineer";
+  if (skills.has("tableau") || skills.has("analytics") || skills.has("sql")) return "Data Analyst";
+  if (skills.has("kubernetes") || skills.has("terraform") || skills.has("docker")) return "DevOps";
+  if (skills.has("figma") || skills.has("wireframing") || skills.has("prototype")) return "UI/UX Designer";
+  if (skills.has("roadmap") || skills.has("product management") || skills.has("prioritization")) return "Product Manager";
+  if (skills.has("customer success") || skills.has("crm") || skills.has("retention")) return "Customer Success";
+  return "SDE";
+};
+
 export default function ResumeAnalyzer() {
   const [file, setFile] = useState(null);
   const [jd, setJd] = useState("");
@@ -307,6 +318,8 @@ export default function ResumeAnalyzer() {
   });
   const aiModeAbortRef = useRef(null);
   const analyzerHydratedRef = useRef(false);
+  const tailoredResumeOutputRef = useRef(null);
+  const shouldScrollToTailoredRef = useRef(false);
   const [savedAnalyses, setSavedAnalyses] = useState(() => {
     try {
       const raw = JSON.parse(localStorage.getItem("saved_analyses") || "[]");
@@ -377,6 +390,12 @@ export default function ResumeAnalyzer() {
   useEffect(() => {
     localStorage.setItem(AI_SESSION_KEY, JSON.stringify(savedAiSessions));
   }, [savedAiSessions]);
+
+  useEffect(() => {
+    if (!shouldScrollToTailoredRef.current || !tailoredResume?.tailoredText) return;
+    shouldScrollToTailoredRef.current = false;
+    tailoredResumeOutputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [tailoredResume]);
 
   useEffect(() => {
     const templateParam = searchParams.get("template")?.toLowerCase().replace(/[-_\s]/g, "");
@@ -858,17 +877,6 @@ export default function ResumeAnalyzer() {
       actions: (aiModeAnswer?.actionPlan || fallbackActions).slice(0, 3),
       config,
     };
-  };
-
-  const inferTargetRole = (analysis = result) => {
-    const skills = new Set((analysis?.skills || []).map((item) => String(item).toLowerCase()));
-    if (skills.has("pytorch") || skills.has("tensorflow") || skills.has("ml")) return "ML Engineer";
-    if (skills.has("tableau") || skills.has("analytics") || skills.has("sql")) return "Data Analyst";
-    if (skills.has("kubernetes") || skills.has("terraform") || skills.has("docker")) return "DevOps";
-    if (skills.has("figma") || skills.has("wireframing") || skills.has("prototype")) return "UI/UX Designer";
-    if (skills.has("roadmap") || skills.has("product management") || skills.has("prioritization")) return "Product Manager";
-    if (skills.has("customer success") || skills.has("crm") || skills.has("retention")) return "Customer Success";
-    return "SDE";
   };
 
   const buildEditorAudit = () => {
@@ -1555,6 +1563,10 @@ ${jd || "No job description provided."}`,
   };
 
   const buildResumeDraftText = () => {
+    if (tailoredResume?.tailoredText?.trim()) {
+      return tailoredResume.tailoredText.trim();
+    }
+
     const sections = [
       "AI OPTIMIZED RESUME DRAFT",
       "=".repeat(40),
@@ -1590,7 +1602,7 @@ ${jd || "No job description provided."}`,
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "resume-draft.txt";
+    anchor.download = tailoredResume?.tailoredText?.trim() ? "tailored-resume.txt" : "resume-draft.txt";
     anchor.click();
     URL.revokeObjectURL(url);
   };
@@ -1601,21 +1613,16 @@ ${jd || "No job description provided."}`,
     const actions = (tailoredResume?.actions || []).slice(0, 6);
     const keywords = (result?.missing_skills || []).slice(0, 10);
     const preset = TEMPLATE_PRESETS[selectedTemplate] || TEMPLATE_PRESETS.classic;
-    const html = `
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>Resume Draft</title>
-          <style>
-            body { font-family: ${preset.font}; color: #1f2937; margin: 32px; line-height: 1.5; }
-            h1 { font-size: 24px; margin-bottom: 8px; }
-            h2 { font-size: 16px; margin-top: 24px; margin-bottom: 8px; color: ${preset.accent}; }
-            p, li { font-size: 12pt; }
-            ul { margin-top: 8px; }
-            .muted { color: #64748b; }
-          </style>
-        </head>
-        <body>
+    const tailoredText = tailoredResume?.tailoredText?.trim();
+    const resumeContent = tailoredText
+      ? `<h1>Tailored Resume</h1><pre>${tailoredText.replace(/[&<>"']/g, (character) => ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[character])}</pre>`
+      : `
           <h1>${resumeEditor.headline || file?.name?.replace(/\.[^.]+$/, "") || "AI Resume Draft"}</h1>
           <p class="muted">Template: ${preset.name} • Version: ${versionLabel || "Working draft"}</p>
 
@@ -1640,6 +1647,24 @@ ${jd || "No job description provided."}`,
 
           <h2>Keywords To Target</h2>
           <p>${keywords.join(", ") || "No major keyword gaps detected"}</p>
+        `;
+    const html = `
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>${tailoredText ? "Tailored Resume" : "Resume Draft"}</title>
+          <style>
+            body { font-family: ${preset.font}; color: #1f2937; margin: 32px; line-height: 1.5; }
+            h1 { font-size: 24px; margin-bottom: 8px; }
+            h2 { font-size: 16px; margin-top: 24px; margin-bottom: 8px; color: ${preset.accent}; }
+            p, li { font-size: 12pt; }
+            ul { margin-top: 8px; }
+            .muted { color: #64748b; }
+            pre { white-space: pre-wrap; font: inherit; }
+          </style>
+        </head>
+        <body>
+          ${resumeContent}
         </body>
       </html>
     `;
@@ -1647,7 +1672,7 @@ ${jd || "No job description provided."}`,
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "resume-draft.doc";
+    anchor.download = tailoredText ? "tailored-resume.doc" : "resume-draft.doc";
     anchor.click();
     URL.revokeObjectURL(url);
   };
@@ -2034,6 +2059,10 @@ ${jd || "No job description was provided. Tailor for the apparent target role."}
       const resumeText = parsed?.text || "";
 
       const response = await api.tailorResumeForJob(resumeText, jd);
+      const tailoredText = String(response?.tailored_resume || "").trim();
+      if (!tailoredText) {
+        throw new Error("The tailoring service returned no resume text. Check the backend and try again.");
+      }
       const keywordObj = response.keyword_optimization || response.keywordOptimization || {};
       let keywordList = [];
       if (Array.isArray(keywordObj)) {
@@ -2051,10 +2080,13 @@ ${jd || "No job description was provided. Tailor for the apparent target role."}
         }
       }
 
+      shouldScrollToTailoredRef.current = true;
       setTailoredResume({
         headline: `Tailored for ${jd.split("\n")[0] || "target role"}`,
-        tailoredText: response.tailored_resume || "",
+        tailoredText,
         atsScore: response.ats_score || 0,
+        generationMode: response.generation_mode || "openai",
+        generationNote: response.generation_note || "",
         recommendations: (response.recommendations || []).map((rec) => {
           if (!rec) return "";
           if (typeof rec === "string") return rec;
@@ -2062,6 +2094,7 @@ ${jd || "No job description was provided. Tailor for the apparent target role."}
         }),
         actions: (response.recommendations || []).slice(0, 4).map((rec, idx) => ({ step: idx + 1, advice: typeof rec === "string" ? rec : rec.fix || rec.issue || JSON.stringify(rec) })),
       });
+      setVersionLabel(`Tailored for ${jd.split("\n")[0] || "target role"}`);
 
       // Surface keyword guidance into the main analysis state so UI components pick it up
       setResult((prev) => {
@@ -3459,10 +3492,10 @@ ${jd || "No job description provided."}`,
                 <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-white p-4">
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={downloadResumeDraftTxt} className="btn-secondary">
-                      Export Resume Draft TXT
+                      {tailoredResume?.tailoredText ? "Export Tailored Resume TXT" : "Export Resume Draft TXT"}
                     </button>
                     <button type="button" onClick={downloadResumeDraftDoc} className="btn-secondary">
-                      Export Resume Draft DOC
+                      {tailoredResume?.tailoredText ? "Export Tailored Resume DOC" : "Export Resume Draft DOC"}
                     </button>
                     <button type="button" onClick={createShareableResume} className="btn-secondary" disabled={shareLoading}>
                       {shareLoading ? "Creating Link..." : "Create Share Link"}
@@ -3952,15 +3985,28 @@ ${jd || "No job description provided."}`,
                         </div>
                       )}
                       {!!tailoredResume.tailoredText && (
-                        <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                        <div ref={tailoredResumeOutputRef} className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                           <div className="flex items-center justify-between gap-3">
                             <div>
                               <div className="text-sm font-semibold text-slate-900">Tailored resume preview</div>
-                              <div className="text-xs text-slate-500">Generated text includes job-specific keyword and ATS guidance.</div>
+                              <div className="text-xs text-slate-500">
+                                {tailoredResume.generationMode === "local"
+                                  ? "Offline, fact-preserving draft; no AI API credits required."
+                                  : "AI-generated draft. Review every claim, then export it as TXT or DOC."}
+                              </div>
                             </div>
                             <div className="text-xs font-semibold text-slate-600">ATS score: {tailoredResume.atsScore || "—"}</div>
                           </div>
-                          <pre className="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-sm text-slate-700">{tailoredResume.tailoredText}</pre>
+                          {tailoredResume.generationNote && (
+                            <p className="mt-2 text-xs text-amber-800">{tailoredResume.generationNote}</p>
+                          )}
+                          <textarea
+                            className="textarea mt-3"
+                            rows={16}
+                            aria-label="Edit tailored resume"
+                            value={tailoredResume.tailoredText}
+                            onChange={(event) => setTailoredResume((current) => ({ ...current, tailoredText: event.target.value }))}
+                          />
                         </div>
                       )}
                       {!!tailoredResume.recommendations?.length && (

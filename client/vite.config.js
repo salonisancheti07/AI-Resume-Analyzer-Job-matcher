@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-const apiTarget = process.env.VITE_API_BASE_URL || "http://localhost:5000"
-const aiTarget = process.env.VITE_AI_API_BASE_URL || "http://localhost:8000"
+const apiTarget = globalThis.process.env.VITE_API_BASE_URL || "http://localhost:5000"
+const aiTarget = globalThis.process.env.VITE_AI_API_BASE_URL || "http://localhost:8000"
 
 function sendProxyUnavailable(req, res, target) {
   const url = req?.url || ""
@@ -38,6 +38,8 @@ export default defineConfig({
   server: {
     proxy: {
       "/api/ai-chat": proxyConfig(aiTarget),
+      "/api/parse": proxyConfig(aiTarget),
+      "/api/v2": proxyConfig(aiTarget),
       "/api": proxyConfig(apiTarget),
     },
   },

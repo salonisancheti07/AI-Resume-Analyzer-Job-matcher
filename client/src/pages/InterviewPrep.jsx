@@ -65,7 +65,8 @@ export default function InterviewPrep() {
       try {
         const res = await api.interviewActivitySummary();
         if (active) setActivity({ totals: res?.totals || EMPTY.totals, averageScore: res?.averageScore || 0, recent: Array.isArray(res?.recent) ? res.recent : [] });
-      } catch {
+      } catch (error) {
+        console.error("Failed to load interview activity.", error);
         if (active) setActivity(EMPTY);
       } finally {
         if (active) setLoadingActivity(false);
@@ -79,14 +80,18 @@ export default function InterviewPrep() {
     try {
       const res = await api.interviewActivitySummary();
       setActivity({ totals: res?.totals || EMPTY.totals, averageScore: res?.averageScore || 0, recent: Array.isArray(res?.recent) ? res.recent : [] });
-    } catch {}
+    } catch (error) {
+      console.error("Failed to refresh interview activity.", error);
+    }
   };
 
   const logActivity = async (payload) => {
     try {
       await api.interviewActivity(payload);
       await refreshActivity();
-    } catch {}
+    } catch (error) {
+      console.error("Failed to save interview activity.", error);
+    }
   };
 
   const applyMode = (nextMode) => {

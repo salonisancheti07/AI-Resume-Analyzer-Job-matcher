@@ -11,7 +11,7 @@ const benefits = [
   "Interview preparation",
 ];
 
-export default function Signup() {
+export default function Signup({ onAuthenticated }) {
   const [searchParams] = useSearchParams();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -49,6 +49,7 @@ export default function Signup() {
     try {
       const response = await api.signup({ name, email, password, rememberMe });
       auth.setSession(response.token, response.user, { rememberMe });
+      onAuthenticated(response.user);
       navigate(nextPath, { replace: true });
     } catch (err) {
       setError(err.message || "Signup failed");
